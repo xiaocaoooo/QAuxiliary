@@ -112,6 +112,9 @@ public class TroopManagerHelper {
                 }
             }
         }
+        if (m0a == null) {
+            throw new NoSuchMethodException("No suitable method found in TroopManager to get troop info list");
+        }
         if (m0b == null) {
             tx = (ArrayList<?>) m0a.invoke(mTroopManager);
         } else {

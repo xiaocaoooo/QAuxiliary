@@ -175,7 +175,7 @@ class ChatExportSession(private val context: Context) {
                 notifier.showCancelled()
                 SyncUtils.runOnUiThread { Toasts.info(context, "导出已取消") }
             } else {
-                notifier.showSuccess(totalMessages, if (isCancelled) conversationIndex - 1 else conversationIndex)
+                notifier.showSuccess(totalMessages, conversationIndex)
                 SyncUtils.runOnUiThread { Toasts.success(context, "导出完成，共 $totalMessages 条消息") }
             }
         } catch (e: Exception) {

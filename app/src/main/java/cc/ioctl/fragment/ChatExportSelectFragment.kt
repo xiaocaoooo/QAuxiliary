@@ -13,11 +13,8 @@ import android.widget.TextView
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import cc.ioctl.export.ChatConversationInfo
-import cc.ioctl.util.ExfriendManager
-import cc.ioctl.util.TroopManagerHelper
-import io.github.qauxv.bridge.AppRuntimeHelper
+import cc.ioctl.export.ConversationListLoader
 import io.github.qauxv.bridge.ntapi.ChatTypeConstants
-import io.github.qauxv.bridge.ntapi.RelationNTUinAndUidApi
 import io.github.qauxv.fragment.BaseRootLayoutFragment
 import io.github.qauxv.util.Log
 import io.github.qauxv.util.SyncUtils.runOnUiThread
@@ -129,79 +126,33 @@ class ChatExportSelectFragment : BaseRootLayoutFragment() {
 
     private fun loadConversations() {
         Thread {
-            var groupError: String? = null
-            var friendError: String? = null
-
-            // Load groups via legacy TroopManager (works on NTQQ via reflection)
             try {
-                val groups = TroopManagerHelper.getTroopInfoList()
-                for (g in groups) {
-                    val uin = g.troopuin?.toLongOrNull() ?: 0L
-                    val key = "2:${g.troopuin}"
-                    allConversations.add(ChatConversationInfo(
-                        chatType = ChatTypeConstants.GROUP,
-                        peerUid = g.troopuin ?: "",
-                        peerUin = uin,
-                        peerName = g.troopname ?: g.troopuin ?: "",
-                        isSelected = selectedSet.contains(key)
-                    ))
-                }
-            } catch (e: Exception) {
-                Log.e(e)
-                groupError = e.message ?: e.toString()
-            }
-
-            // Load friends via ExfriendManager
-            try {
-                val accountUin = AppRuntimeHelper.getLongAccountUin()
-                if (accountUin > 0) {
-                    val exm = ExfriendManager.get(accountUin)
-                    val friends = exm.getFriendsRemark()
-                    for (f in friends) {
-                        val uinStr = f.uin ?: ""
-                        val uin = uinStr.toLongOrNull() ?: 0L
-                        if (uin <= 0) continue
-                        val uid = try {
-                            RelationNTUinAndUidApi.getUidFromUin(uinStr)
-                        } catch (e: Exception) {
-                            continue
-                        }
-                        if (uid.isNullOrEmpty()) continue
-                        val key = "1:$uid"
-                        allConversations.add(ChatConversationInfo(
-                            chatType = ChatTypeConstants.C2C,
-                            peerUid = uid,
-                            peerUin = uin,
-                            peerName = f.nick ?: uinStr,
-                            isSelected = selectedSet.contains(key)
-                        ))
+                val conversations = ConversationListLoader.loadConversations()
+                allConversations.clear()
+                for (c in conversations) {
+                    val key = "${c.chatType}:${c.peerUid}"
+                    if (selectedSet.contains(key)) {
+                        allConversations.add(c.copy(isSelected = true))
+                    } else {
+                        allConversations.add(c)
                     }
                 }
             } catch (e: Exception) {
                 Log.e(e)
-                friendError = e.message ?: e.toString()
+                runOnUiThread {
+                    loadingText?.text = "加载会话列表失败: ${e.message}"
+                    loadingText?.visibility = View.VISIBLE
+                    context?.let { Toasts.error(it, "加载会话列表失败: ${e.message}") }
+                }
+                return@Thread
             }
 
             runOnUiThread {
                 loadingText?.visibility = View.GONE
                 if (allConversations.isEmpty()) {
-                    val msg = buildString {
-                        append("未加载到任何会话")
-                        groupError?.let { append("\n群列表错误: $it") }
-                        friendError?.let { append("\n好友列表错误: $it") }
-                    }
-                    loadingText?.text = msg
+                    loadingText?.text = "未找到任何会话"
                     loadingText?.visibility = View.VISIBLE
-                    context?.let { Toasts.error(it, msg) }
-                } else {
-                    val msg = buildString {
-                        append("已加载 ${allConversations.size} 个会话")
-                        groupError?.let { append("\n群列表错误: $it") }
-                        friendError?.let { append("\n好友列表错误: $it") }
-                    }
-                    if (groupError != null || friendError != null) {
-                        context?.let { Toasts.info(it, msg) }
-                    }
+                    context?.let { Toasts.error(it, "未找到任何会话") }
                 }
                 refreshList()
             }

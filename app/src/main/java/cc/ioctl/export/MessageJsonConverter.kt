@@ -533,8 +533,8 @@ object MessageJsonConverter {
         val json = JSONObject()
         json.put("kStrGiftName", e.kStrGiftName ?: "")
         json.put("kStrReceiverTinyId", e.kStrReceiverTinyId ?: "")
-        json.put("kUInt64GiftId", e.kUInt64GiftId)
-        json.put("kUInt64GiftNum", e.kUInt64GiftNum)
+        json.put("kUInt64GiftId", e.getKUInt64GiftId())
+        json.put("kUInt64GiftNum", e.getKUInt64GiftNum())
         return json
     }
 

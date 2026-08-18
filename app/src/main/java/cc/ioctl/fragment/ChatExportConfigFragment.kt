@@ -1,0 +1,233 @@
+package cc.ioctl.fragment
+
+import android.app.DatePickerDialog
+import android.os.Bundle
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
+import android.widget.Button
+import android.widget.CheckBox
+import android.widget.LinearLayout
+import android.widget.RadioGroup
+import android.widget.TextView
+import androidx.core.content.res.ResourcesCompat
+import cc.ioctl.export.ChatConversationInfo
+import cc.ioctl.export.ChatExportConfig
+import cc.ioctl.export.ChatExportSession
+import cc.ioctl.export.TimeRangePreset
+import io.github.qauxv.R
+import io.github.qauxv.activity.SettingsUiFragmentHostActivity
+import io.github.qauxv.bridge.ntapi.ChatTypeConstants
+import io.github.qauxv.bridge.ntapi.RelationNTUinAndUidApi
+import io.github.qauxv.fragment.BaseRootLayoutFragment
+import io.github.qauxv.util.SafUtils
+import io.github.qauxv.util.Toasts
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+
+class ChatExportConfigFragment : BaseRootLayoutFragment() {
+
+    private val selectedConversations = mutableListOf<ChatConversationInfo>()
+    private var customStartTime: Long = 0
+    private var customEndTime: Long = 0
+    private var exportSession: ChatExportSession? = null
+
+    private var tvSelectedSummary: TextView? = null
+    private var radioGroupTime: RadioGroup? = null
+    private var btnStartDate: Button? = null
+    private var btnEndDate: Button? = null
+    private var cbBinary: CheckBox? = null
+
+    override fun doOnCreateView(
+        inflater: LayoutInflater,
+        container: ViewGroup?,
+        savedInstanceState: Bundle?
+    ): View {
+        title = "导出聊天记录"
+        val ctx = inflater.context
+        val firstTextColor = ResourcesCompat.getColor(ctx.resources, R.color.firstTextColor, ctx.theme)
+        val mar = (12 * resources.displayMetrics.density).toInt()
+
+        val root = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(mar, mar, mar, mar)
+        }
+
+        if (!RelationNTUinAndUidApi.isAvailable()) {
+            val tvWarn = TextView(ctx).apply {
+                text = "当前 QQ 版本不支持 NTQQ 内核，无法使用此功能"
+                setTextColor(0xFFFF0000.toInt())
+                setPadding(0, mar, 0, mar)
+            }
+            root.addView(tvWarn)
+            rootLayoutView = root
+            return root
+        }
+
+        val tvConvLabel = TextView(ctx).apply {
+            text = "已选会话"
+            setTextColor(firstTextColor)
+            textSize = 16f
+        }
+        root.addView(tvConvLabel)
+
+        tvSelectedSummary = TextView(ctx).apply {
+            text = "点击选择要导出的会话"
+            setTextColor(firstTextColor)
+            setPadding(0, mar / 2, 0, mar)
+            setOnClickListener {
+                ChatExportSelectFragment.selectedResult = null
+                SettingsUiFragmentHostActivity.startFragmentWithContext(
+                    requireActivity(),
+                    ChatExportSelectFragment::class.java
+                )
+            }
+        }
+        root.addView(tvSelectedSummary!!)
+
+        val tvTimeLabel = TextView(ctx).apply {
+            text = "时间范围"
+            setTextColor(firstTextColor)
+            textSize = 16f
+        }
+        root.addView(tvTimeLabel)
+
+        radioGroupTime = RadioGroup(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        for (preset in TimeRangePreset.values()) {
+            val rb = android.widget.RadioButton(ctx).apply {
+                text = preset.displayName
+                setTextColor(firstTextColor)
+                id = preset.ordinal
+            }
+            radioGroupTime!!.addView(rb)
+        }
+        (radioGroupTime!!.getChildAt(0) as android.widget.RadioButton).isChecked = true
+        root.addView(radioGroupTime!!)
+
+        val dateContainer = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            visibility = View.GONE
+        }
+        btnStartDate = Button(ctx).apply {
+            text = "开始日期"
+            setOnClickListener { showDatePicker(true) }
+        }
+        btnEndDate = Button(ctx).apply {
+            text = "结束日期"
+            setOnClickListener { showDatePicker(false) }
+        }
+        dateContainer.addView(btnStartDate)
+        dateContainer.addView(btnEndDate)
+        root.addView(dateContainer)
+
+        radioGroupTime!!.setOnCheckedChangeListener { _, checkedId ->
+            val visible = TimeRangePreset.values()[checkedId] == TimeRangePreset.CUSTOM
+            dateContainer.visibility = if (visible) View.VISIBLE else View.GONE
+        }
+
+        cbBinary = CheckBox(ctx).apply {
+            text = "导出二进制文件本地路径（图片/语音/视频等）"
+            setTextColor(firstTextColor)
+        }
+        root.addView(cbBinary!!)
+
+        val btnExport = Button(ctx).apply {
+            text = "开始导出"
+            setOnClickListener { startExport() }
+        }
+        root.addView(btnExport)
+
+        rootLayoutView = root
+        return root
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val result = ChatExportSelectFragment.selectedResult
+        if (result != null) {
+            selectedConversations.clear()
+            for (item in result) {
+                val parts = item.split("|", limit = 4)
+                if (parts.size == 4) {
+                    selectedConversations.add(ChatConversationInfo(
+                        chatType = parts[0].toInt(),
+                        peerUid = parts[1],
+                        peerUin = parts[2].toLongOrNull() ?: 0L,
+                        peerName = parts[3],
+                        isSelected = true
+                    ))
+                }
+            }
+            val groupCount = selectedConversations.count { it.chatType == ChatTypeConstants.GROUP }
+            val friendCount = selectedConversations.count { it.chatType == ChatTypeConstants.C2C }
+            tvSelectedSummary?.text = "已选 $groupCount 个群, $friendCount 个好友"
+            ChatExportSelectFragment.selectedResult = null
+        }
+    }
+
+    private fun showDatePicker(isStart: Boolean) {
+        val cal = Calendar.getInstance()
+        DatePickerDialog(requireContext(), { _, year, month, day ->
+            cal.set(year, month, day, 0, 0, 0)
+            val time = cal.timeInMillis
+            if (isStart) {
+                customStartTime = time
+                btnStartDate?.text = "开始: ${SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date(time))}"
+            } else {
+                customEndTime = time
+                btnEndDate?.text = "结束: ${SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date(time))}"
+            }
+        }, cal.get(Calendar.YEAR), cal.get(Calendar.MONTH), cal.get(Calendar.DAY_OF_MONTH)).show()
+    }
+
+    private fun startExport() {
+        val ctx = requireContext()
+        if (selectedConversations.isEmpty()) {
+            Toasts.error(ctx, "请先选择要导出的会话")
+            return
+        }
+
+        val preset = TimeRangePreset.values()[radioGroupTime!!.checkedRadioButtonId]
+        if (preset == TimeRangePreset.CUSTOM) {
+            if (customStartTime == 0L || customEndTime == 0L) {
+                Toasts.error(ctx, "请选择开始和结束日期")
+                return
+            }
+            if (customStartTime > customEndTime) {
+                Toasts.error(ctx, "开始日期不能晚于结束日期")
+                return
+            }
+        }
+
+        val config = ChatExportConfig(
+            conversations = selectedConversations.toList(),
+            timeRangePreset = preset,
+            customStartTime = customStartTime,
+            customEndTime = customEndTime,
+            includeBinaryFilePath = cbBinary!!.isChecked
+        )
+
+        val sdf = SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.ROOT)
+        val fileName = "qauxv_chat_export_${sdf.format(Date())}.json"
+        SafUtils.requestSaveFile(ctx)
+            .setDefaultFileName(fileName)
+            .setMimeType("application/json")
+            .onResult { uri ->
+                exportSession = ChatExportSession(ctx)
+                exportSession!!.startExport(config, uri)
+            }
+            .onCancel {
+                Toasts.info(ctx, "已取消选择保存位置")
+            }
+            .commit()
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        exportSession = null
+    }
+}

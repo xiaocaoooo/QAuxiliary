@@ -1,36 +1,27 @@
 package cc.ioctl.export
 
-import com.tencent.qqnt.kernel.nativeinterface.CompleteRecentContactInfo
-import com.tencent.qqnt.kernel.nativeinterface.IQQNTWrapperSession
-import com.tencent.qqnt.kernel.nativeinterface.IKernelRecentContactService
-import com.tencent.qqnt.kernel.nativeinterface.RecentContactInfo
 import io.github.qauxv.bridge.AppRuntimeHelper
 import io.github.qauxv.bridge.ntapi.ChatTypeConstants
 import io.github.qauxv.bridge.ntapi.RelationNTUinAndUidApi
 import io.github.qauxv.util.Initiator
 import io.github.qauxv.util.Log
-import java.lang.reflect.Method
 
 object ConversationListLoader {
 
-    /**
-     * Load conversations (groups + friends) using NTQQ kernel API.
-     * Falls back to legacy managers if kernel API is unavailable.
-     * Returns a list of ChatConversationInfo.
-     */
     fun loadConversations(): List<ChatConversationInfo> {
-        // Try NTQQ kernel API first (getRecentContactListSync)
+        // Primary: NTQQ kernel IKernelService.getRecentContactService().a()
+        // The runtime class is com.tencent.qqnt.kernel.api.impl.RecentContactService
+        // Method a() returns List<RecentContactInfo> synchronously (200 recent contacts)
         try {
             val result = loadFromKernelRecentContacts()
             if (result.isNotEmpty()) return result
         } catch (e: Exception) {
-            Log.e("ConversationListLoader: kernel recent contacts failed: ${e.message}")
+            Log.e("ConversationListLoader: kernel recent contacts failed", e)
         }
 
-        // Fallback: try legacy managers
+        // Fallback: try legacy managers (may not work on NTQQ)
         val legacy = mutableListOf<ChatConversationInfo>()
 
-        // Try groups via TroopManagerHelper
         try {
             val groups = cc.ioctl.util.TroopManagerHelper.getTroopInfoList()
             for (g in groups) {
@@ -43,10 +34,9 @@ object ConversationListLoader {
                 ))
             }
         } catch (e: Exception) {
-            Log.e("ConversationListLoader: TroopManagerHelper failed: ${e.message}")
+            Log.e("ConversationListLoader: TroopManagerHelper failed", e)
         }
 
-        // Try friends via ExfriendManager
         try {
             val accountUin = AppRuntimeHelper.getLongAccountUin()
             if (accountUin > 0) {
@@ -56,11 +46,7 @@ object ConversationListLoader {
                     val uinStr = f.uin ?: ""
                     val uin = uinStr.toLongOrNull() ?: 0L
                     if (uin <= 0) continue
-                    val uid = try {
-                        RelationNTUinAndUidApi.getUidFromUin(uinStr)
-                    } catch (e: Exception) {
-                        continue
-                    }
+                    val uid = try { RelationNTUinAndUidApi.getUidFromUin(uinStr) } catch (e: Exception) { continue }
                     if (uid.isNullOrEmpty()) continue
                     legacy.add(ChatConversationInfo(
                         chatType = ChatTypeConstants.C2C,
@@ -71,71 +57,78 @@ object ConversationListLoader {
                 }
             }
         } catch (e: Exception) {
-            Log.e("ConversationListLoader: ExfriendManager failed: ${e.message}")
+            Log.e("ConversationListLoader: ExfriendManager failed", e)
         }
 
         return legacy
     }
 
-    /**
-     * Load conversations from NTQQ kernel IKernelRecentContactService.getRecentContactListSync().
-     * This returns all recent contacts (groups + C2C) that the user has chatted with.
-     */
     private fun loadFromKernelRecentContacts(): List<ChatConversationInfo> {
         val app = AppRuntimeHelper.getAppRuntime()
             ?: throw IllegalStateException("AppRuntime is null")
 
-        // Get IKernelService via runtime service, then IQQNTWrapperSession from it.
+        // Get IKernelService via runtime service
         val kIKernelService = Initiator.loadClass("com.tencent.qqnt.kernel.api.IKernelService")
-        val runtimeService = app.javaClass.getMethod("getRuntimeService", Class::class.java, String::class.java)
-            .invoke(app, kIKernelService, "")
-            ?: throw IllegalStateException("IKernelService is null")
+        val getRuntimeServiceMethod = app.javaClass.getMethod("getRuntimeService", Class::class.java, String::class.java)
+        val runtimeService = getRuntimeServiceMethod.invoke(app, kIKernelService, "")
+            ?: throw IllegalStateException("IKernelService runtime service is null")
 
-        // Get the session (IQQNTWrapperSession). Prefer getWrapperSession, fall back to reflection.
-        val session: IQQNTWrapperSession = try {
-            val getSessionMethod: Method = runtimeService.javaClass.getMethod("getWrapperSession")
-            getSessionMethod.invoke(runtimeService) as? IQQNTWrapperSession
-                ?: throw IllegalStateException("getWrapperSession returned null")
-        } catch (e: NoSuchMethodException) {
-            // Try alternative: query getMsgService() then getSession() if available.
-            null
-        } ?: try {
-            val getMsgServiceMethod: Method = runtimeService.javaClass.getMethod("getMsgService")
-            val msgService = getMsgServiceMethod.invoke(runtimeService)
-            val getSessionMethod: Method? = msgService?.javaClass?.methods?.firstOrNull { it.name == "getSession" }
-            getSessionMethod?.invoke(msgService) as? IQQNTWrapperSession
-                ?: throw IllegalStateException("getSession returned null")
-        } catch (e: Exception) {
-            throw IllegalStateException("Cannot get IQQNTWrapperSession", e)
-        }
-
-        // Get IKernelRecentContactService from session
-        val recentContactService: IKernelRecentContactService = session.recentContactService
+        // Get IKernelRecentContactService directly from IKernelService
+        val getRecentContactServiceMethod = runtimeService.javaClass.getMethod("getRecentContactService")
+        val recentContactService = getRecentContactServiceMethod.invoke(runtimeService)
             ?: throw IllegalStateException("IKernelRecentContactService is null")
 
-        // Call getRecentContactListSync()
-        val result: CompleteRecentContactInfo = recentContactService.recentContactListSync
-            ?: throw IllegalStateException("getRecentContactListSync returned null")
+        // Call method a() which returns List<RecentContactInfo> synchronously
+        val methodA = recentContactService.javaClass.methods.firstOrNull {
+            it.name == "a" && it.parameterTypes.isEmpty()
+        } ?: throw IllegalStateException("Cannot find method a() on ${recentContactService.javaClass.name}")
 
-        if (result.errCode != 0) {
-            throw IllegalStateException("getRecentContactListSync error: ${result.errCode} ${result.errMsg}")
-        }
+        @Suppress("UNCHECKED_CAST")
+        val contacts = methodA.invoke(recentContactService) as? List<*>
+            ?: throw IllegalStateException("a() returned null")
 
-        val contacts = result.changedList ?: return emptyList()
+        return parseContactList(contacts)
+    }
+
+    private fun parseContactList(contacts: List<*>): List<ChatConversationInfo> {
         val conversations = mutableListOf<ChatConversationInfo>()
+        for (item in contacts) {
+            if (item == null) continue
+            val itemClass = item.javaClass
 
-        for (info in contacts) {
-            val chatType = info.chatType
-            // Only include C2C (1) and GROUP (2)
+            val chatType: Int = try {
+                val f = itemClass.getDeclaredField("chatType")
+                f.isAccessible = true
+                f.getInt(item)
+            } catch (e: Exception) { continue }
+
             if (chatType != ChatTypeConstants.C2C && chatType != ChatTypeConstants.GROUP) continue
 
-            val peerUid = info.peerUid ?: ""
+            val peerUid: String = try {
+                val f = itemClass.getDeclaredField("peerUid")
+                f.isAccessible = true
+                f.get(item) as? String ?: ""
+            } catch (e: Exception) { continue }
+
             if (peerUid.isEmpty()) continue
 
-            val peerUin = info.peerUin
-            val peerName = info.peerName?.takeIf { it.isNotEmpty() }
-                ?: info.remark?.takeIf { it.isNotEmpty() }
-                ?: peerUid
+            val peerUin: Long = try {
+                val f = itemClass.getDeclaredField("peerUin")
+                f.isAccessible = true
+                f.getLong(item)
+            } catch (e: Exception) { 0L }
+
+            val peerName: String = try {
+                val f = itemClass.getDeclaredField("peerName")
+                f.isAccessible = true
+                (f.get(item) as? String)?.takeIf { it.isNotEmpty() } ?: peerUid
+            } catch (e: Exception) {
+                try {
+                    val f = itemClass.getDeclaredField("remark")
+                    f.isAccessible = true
+                    (f.get(item) as? String)?.takeIf { it.isNotEmpty() } ?: peerUid
+                } catch (e2: Exception) { peerUid }
+            }
 
             conversations.add(ChatConversationInfo(
                 chatType = chatType,
@@ -144,7 +137,6 @@ object ConversationListLoader {
                 peerName = peerName
             ))
         }
-
         return conversations
     }
 }

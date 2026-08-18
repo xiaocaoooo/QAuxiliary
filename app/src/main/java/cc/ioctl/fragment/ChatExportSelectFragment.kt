@@ -15,21 +15,24 @@ import androidx.recyclerview.widget.RecyclerView
 import cc.ioctl.export.ChatConversationInfo
 import cc.ioctl.util.ExfriendManager
 import cc.ioctl.util.TroopManagerHelper
+import io.github.qauxv.bridge.AppRuntimeHelper
 import io.github.qauxv.bridge.ntapi.ChatTypeConstants
 import io.github.qauxv.bridge.ntapi.RelationNTUinAndUidApi
 import io.github.qauxv.fragment.BaseRootLayoutFragment
 import io.github.qauxv.util.Log
 import io.github.qauxv.util.SyncUtils.runOnUiThread
+import io.github.qauxv.util.Toasts
 import java.util.concurrent.CopyOnWriteArrayList
 
 class ChatExportSelectFragment : BaseRootLayoutFragment() {
 
     private val allConversations = CopyOnWriteArrayList<ChatConversationInfo>()
     private val filteredConversations = mutableListOf<ChatConversationInfo>()
-    private val selectedSet = mutableSetOf<String>() // key = chatType:peerUid
-    private var currentTab = 0 // 0=all, 1=group, 2=friend
+    private val selectedSet = mutableSetOf<String>()
+    private var currentTab = 0
     private var searchQuery = ""
     private var adapter: ConversationAdapter? = null
+    private var loadingText: TextView? = null
 
     override fun doOnCreateView(
         inflater: LayoutInflater,
@@ -43,12 +46,13 @@ class ChatExportSelectFragment : BaseRootLayoutFragment() {
         }
 
         val ctx = inflater.context
+        val mar = (12 * resources.displayMetrics.density).toInt()
         val root = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            val mar = (12 * resources.displayMetrics.density).toInt()
             setPadding(mar, mar, mar, mar)
         }
 
+        // Tab bar
         val tabBar = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
         }
@@ -75,6 +79,7 @@ class ChatExportSelectFragment : BaseRootLayoutFragment() {
         tabBar.addView(tabFriend)
         root.addView(tabBar)
 
+        // Search bar
         val searchBox = EditText(ctx).apply {
             hint = "搜索会话..."
             addTextChangedListener(object : TextWatcher {
@@ -88,6 +93,7 @@ class ChatExportSelectFragment : BaseRootLayoutFragment() {
         }
         root.addView(searchBox)
 
+        // Select all button
         val selectAllBtn = TextView(ctx).apply {
             text = "全选/取消全选"
             setPadding(24, 16, 24, 16)
@@ -95,15 +101,25 @@ class ChatExportSelectFragment : BaseRootLayoutFragment() {
         }
         root.addView(selectAllBtn)
 
+        // Loading indicator
+        loadingText = TextView(ctx).apply {
+            text = "正在加载会话列表..."
+            setPadding(24, 16, 24, 16)
+            visibility = View.VISIBLE
+        }
+        root.addView(loadingText)
+
+        // RecyclerView with weight=1 so it fills remaining space in the vertical LinearLayout
         val recyclerView = RecyclerView(ctx).apply {
             layoutManager = LinearLayoutManager(ctx)
         }
         adapter = ConversationAdapter()
         recyclerView.adapter = adapter
-        root.addView(recyclerView, LinearLayout.LayoutParams(
+        val rvParams = LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.MATCH_PARENT
-        ))
+            0
+        ).apply { weight = 1f }
+        root.addView(recyclerView, rvParams)
 
         loadConversations()
 
@@ -113,6 +129,10 @@ class ChatExportSelectFragment : BaseRootLayoutFragment() {
 
     private fun loadConversations() {
         Thread {
+            var groupError: String? = null
+            var friendError: String? = null
+
+            // Load groups via legacy TroopManager (works on NTQQ via reflection)
             try {
                 val groups = TroopManagerHelper.getTroopInfoList()
                 for (g in groups) {
@@ -128,28 +148,63 @@ class ChatExportSelectFragment : BaseRootLayoutFragment() {
                 }
             } catch (e: Exception) {
                 Log.e(e)
+                groupError = e.message ?: e.toString()
             }
 
+            // Load friends via ExfriendManager
             try {
-                val exm = ExfriendManager.getCurrent()
-                val friends = exm.friendsRemark
-                for (f in friends) {
-                    val uin = f.uin.toLongOrNull() ?: 0L
-                    val uid = try { RelationNTUinAndUidApi.getUidFromUin(f.uin) } catch (e: Exception) { continue }
-                    val key = "1:$uid"
-                    allConversations.add(ChatConversationInfo(
-                        chatType = ChatTypeConstants.C2C,
-                        peerUid = uid,
-                        peerUin = uin,
-                        peerName = f.nick ?: f.uin,
-                        isSelected = selectedSet.contains(key)
-                    ))
+                val accountUin = AppRuntimeHelper.getLongAccountUin()
+                if (accountUin > 0) {
+                    val exm = ExfriendManager.get(accountUin)
+                    val friends = exm.getFriendsRemark()
+                    for (f in friends) {
+                        val uinStr = f.uin ?: ""
+                        val uin = uinStr.toLongOrNull() ?: 0L
+                        if (uin <= 0) continue
+                        val uid = try {
+                            RelationNTUinAndUidApi.getUidFromUin(uinStr)
+                        } catch (e: Exception) {
+                            continue
+                        }
+                        if (uid.isNullOrEmpty()) continue
+                        val key = "1:$uid"
+                        allConversations.add(ChatConversationInfo(
+                            chatType = ChatTypeConstants.C2C,
+                            peerUid = uid,
+                            peerUin = uin,
+                            peerName = f.nick ?: uinStr,
+                            isSelected = selectedSet.contains(key)
+                        ))
+                    }
                 }
             } catch (e: Exception) {
                 Log.e(e)
+                friendError = e.message ?: e.toString()
             }
 
-            runOnUiThread { refreshList() }
+            runOnUiThread {
+                loadingText?.visibility = View.GONE
+                if (allConversations.isEmpty()) {
+                    val msg = buildString {
+                        append("未加载到任何会话")
+                        groupError?.let { append("\n群列表错误: $it") }
+                        friendError?.let { append("\n好友列表错误: $it") }
+                    }
+                    loadingText?.text = msg
+                    loadingText?.visibility = View.VISIBLE
+                    context?.let { Toasts.error(it, msg) }
+                } else {
+                    val msg = buildString {
+                        append("已加载 ${allConversations.size} 个会话")
+                        groupError?.let { append("\n群列表错误: $it") }
+                        friendError?.let { append("\n好友列表错误: $it") }
+                    }
+                    if (groupError != null || friendError != null) {
+                        context?.let { Toasts.info(it, msg) }
+                    }
+                }
+                refreshList()
+            }
         }.start()
     }
 

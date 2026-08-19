@@ -98,6 +98,14 @@ class ChatExportSelectFragment : BaseRootLayoutFragment() {
         }
         root.addView(selectAllBtn)
 
+        // Confirm button
+        val confirmBtn = android.widget.Button(ctx).apply {
+            text = "确定 (${selectedSet.size})"
+            id = 0x7E13
+            setOnClickListener { confirmSelection() }
+        }
+        root.addView(confirmBtn)
+
         // Loading indicator
         loadingText = TextView(ctx).apply {
             text = "正在加载会话列表..."
@@ -181,6 +189,16 @@ class ChatExportSelectFragment : BaseRootLayoutFragment() {
             }
         }
         adapter?.notifyDataSetChanged()
+        updateConfirmButton()
+    }
+
+    private fun updateConfirmButton() {
+        val btn = view?.findViewById<android.widget.Button>(0x7E13) ?: return
+        btn.text = "确定 (${selectedSet.size})"
+    }
+
+    private fun confirmSelection() {
+        finishFragment()
     }
 
     override fun onDestroyView() {
@@ -221,6 +239,7 @@ class ChatExportSelectFragment : BaseRootLayoutFragment() {
             holder.checkBox.isChecked = selectedSet.contains(key)
             holder.checkBox.setOnCheckedChangeListener { _, isChecked ->
                 if (isChecked) selectedSet.add(key) else selectedSet.remove(key)
+                updateConfirmButton()
             }
         }
 

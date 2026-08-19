@@ -197,12 +197,7 @@ class ChatExportSelectFragment : BaseRootLayoutFragment() {
         btn.text = "确定 (${selectedSet.size})"
     }
 
-    private fun confirmSelection() {
-        finishFragment()
-    }
-
-    override fun onDestroyView() {
-        super.onDestroyView()
+    private fun syncResults() {
         val result = ArrayList<String>()
         for (key in selectedSet) {
             val parts = key.split(":", limit = 2)
@@ -215,7 +210,21 @@ class ChatExportSelectFragment : BaseRootLayoutFragment() {
                 }
             }
         }
-        ChatExportSelectFragment.selectedResult = result
+        // Use FragmentResultAPI for reliable communication
+        val bundle = android.os.Bundle().apply {
+            putStringArrayList("selected_convs", result)
+        }
+        parentFragmentManager.setFragmentResult("export_selection", bundle)
+    }
+
+    private fun confirmSelection() {
+        syncResults()
+        finishFragment()
+    }
+
+    override fun onDestroyView() {
+        super.onDestroyView()
+        syncResults()
     }
 
     inner class ConversationAdapter : RecyclerView.Adapter<ConversationAdapter.VH>() {

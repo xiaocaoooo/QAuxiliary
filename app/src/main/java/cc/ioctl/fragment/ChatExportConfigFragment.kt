@@ -78,10 +78,14 @@ class ChatExportConfigFragment : BaseRootLayoutFragment() {
             setTextColor(firstTextColor)
             setPadding(0, mar / 2, 0, mar)
             setOnClickListener {
-                ChatExportSelectFragment.selectedResult = null
+                val selectedKeys = selectedConversations.map { "${it.chatType}:${it.peerUid}" }
+                val bundle = android.os.Bundle().apply {
+                    putStringArrayList(ChatExportSelectFragment.ARG_SELECTED, ArrayList(selectedKeys))
+                }
                 SettingsUiFragmentHostActivity.startFragmentWithContext(
                     requireActivity(),
-                    ChatExportSelectFragment::class.java
+                    ChatExportSelectFragment::class.java,
+                    bundle
                 )
             }
         }
@@ -145,9 +149,15 @@ class ChatExportConfigFragment : BaseRootLayoutFragment() {
         return root
     }
 
-    override fun onResume() {
-        super.onResume()
-        val result = ChatExportSelectFragment.selectedResult
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        parentFragmentManager.setFragmentResultListener("export_selection", this) { _, bundle ->
+            val result = bundle.getStringArrayList("selected_convs")
+            handleSelectionResult(result)
+        }
+    }
+
+    private fun handleSelectionResult(result: ArrayList<String>?) {
         if (result != null) {
             selectedConversations.clear()
             for (item in result) {
@@ -165,6 +175,15 @@ class ChatExportConfigFragment : BaseRootLayoutFragment() {
             val groupCount = selectedConversations.count { it.chatType == ChatTypeConstants.GROUP }
             val friendCount = selectedConversations.count { it.chatType == ChatTypeConstants.C2C }
             tvSelectedSummary?.text = "已选 $groupCount 个群, $friendCount 个好友"
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // Legacy support for old versions
+        val result = ChatExportSelectFragment.selectedResult
+        if (result != null) {
+            handleSelectionResult(result)
             ChatExportSelectFragment.selectedResult = null
         }
     }

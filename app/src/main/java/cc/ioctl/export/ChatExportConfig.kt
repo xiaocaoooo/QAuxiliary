@@ -46,7 +46,7 @@ data class ChatExportConfig(
     }
 
     fun getSelectedConversations(): List<ChatConversationInfo> {
-        return conversations.filter { it.isSelected }
+        return conversations
     }
 
     fun toContactCompat(info: ChatConversationInfo): ContactCompat {

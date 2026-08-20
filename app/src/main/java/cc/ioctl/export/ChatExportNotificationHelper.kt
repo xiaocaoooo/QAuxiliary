@@ -137,6 +137,10 @@ class ChatExportNotificationHelper(private val context: Context) {
         }
     }
 
+    fun cleanup() {
+        unregisterCancelReceiver()
+    }
+
     fun dismiss() {
         unregisterCancelReceiver()
         notificationManager.cancel(NOTIFICATION_ID)

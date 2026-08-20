@@ -28,7 +28,7 @@ data class ChatExportConfig(
     fun getStartTimeSeconds(): Long {
         return when (timeRangePreset) {
             TimeRangePreset.ALL -> 0
-            TimeRangePreset.LAST_7_DAYS -> System.currentTimeMillis() / 1000 - 7 * 24 * 3600
+            TimeRangePreset.LAST_7_DAYS -> System.currentTimeMillis() / 1000 - 7L * 24 * 3600
             TimeRangePreset.LAST_30_DAYS -> System.currentTimeMillis() / 1000 - 30L * 24 * 3600
             TimeRangePreset.LAST_90_DAYS -> System.currentTimeMillis() / 1000 - 90L * 24 * 3600
             TimeRangePreset.CUSTOM -> customStartTime / 1000

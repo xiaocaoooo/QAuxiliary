@@ -17,8 +17,15 @@ import java.io.BufferedWriter
 import java.io.FileOutputStream
 import java.io.OutputStreamWriter
 import java.nio.charset.StandardCharsets
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 class ChatExportSession(private val context: Context) {
+
+    companion object {
+        private const val TAG = "ChatExport"
+        private const val PAGE_SIZE = 50
+    }
 
     private var notificationHelper: ChatExportNotificationHelper? = null
     @Volatile private var isCancelled = false
@@ -44,7 +51,6 @@ class ChatExportSession(private val context: Context) {
             return
         }
 
-        // check NTQQ availability
         if (!RelationNTUinAndUidApi.isAvailable()) {
             notifier.showError("NTQQ 内核不可用")
             SyncUtils.runOnUiThread { Toasts.error(context, "NTQQ 内核不可用，无法导出") }
@@ -65,7 +71,7 @@ class ChatExportSession(private val context: Context) {
                 }
         } catch (e: Exception) {
             Log.e(e)
-            notifier.showError("获取消息服务失败: ${e.message}")
+            notifier.showError("获取消息服务失败: ${e.message ?: "未知错误"}")
             return
         }
 
@@ -75,99 +81,134 @@ class ChatExportSession(private val context: Context) {
         val endTime = config.getEndTimeSeconds()
         val includeBinary = config.includeBinaryFilePath
 
+        Log.i("doExport: ${selected.size} conversations, startTime=$startTime (${java.util.Date(startTime * 1000)}), endTime=$endTime (${java.util.Date(endTime * 1000)}), includeBinary=$includeBinary")
+
         var totalMessages = 0
         var conversationIndex = 0
 
         try {
+            try {
+                SafUtils.clearCache()
+            } catch (t: Throwable) {
+                Log.e(t)
+            }
+
             val pfd = SafUtils.openFileDescriptor(context, outputUri, "wt")
+            if (pfd == null) {
+                notifier.showError("无法打开保存文件，请尝试更换路径")
+                SyncUtils.runOnUiThread { Toasts.error(context, "无法打开保存文件，请尝试更换路径") }
+                return
+            }
+
             pfd.use { fd ->
-                val fos = FileOutputStream(fd.fileDescriptor)
-                BufferedWriter(OutputStreamWriter(fos, StandardCharsets.UTF_8)).use { writer ->
-                    // JSON header
-                    val rootJson = JSONObject()
-                    val meta = JSONObject()
-                    meta.put("exportTime", System.currentTimeMillis() / 1000)
-                    meta.put("account", AppRuntimeHelper.getAccount() ?: "")
-                    meta.put("version", "1.0")
-                    meta.put("totalConversations", selected.size)
-                    rootJson.put("meta", meta)
+                FileOutputStream(fd.fileDescriptor).use { fos ->
+                    BufferedWriter(OutputStreamWriter(fos, StandardCharsets.UTF_8)).use { writer ->
+                        val meta = JSONObject()
+                        meta.put("exportTime", System.currentTimeMillis() / 1000)
+                        meta.put("account", AppRuntimeHelper.getAccount() ?: "")
+                        meta.put("version", "1.0")
+                        meta.put("totalConversations", selected.size)
 
-                    // write header manually for streaming
-                    writer.write("{\"meta\":")
-                    writer.write(meta.toString())
-                    writer.write(",\"conversations\":[")
+                        writer.write("{\"meta\":")
+                        writer.write(meta.toString())
+                        writer.write(",\"conversations\":[")
 
-                    var firstConv = true
-                    for (conv in selected) {
-                        if (isCancelled || notifier.isCancelled) break
+                        var firstConv = true
+                        for (conv in selected) {
+                            if (isCancelled || notifier.isCancelled) break
 
-                        conversationIndex++
-                        notifier.updateProgress(conversationIndex, selected.size, conv.peerName, 0)
+                            conversationIndex++
+                            notifier.updateProgress(conversationIndex, selected.size, conv.peerName, 0)
 
-                        val contact = config.toContactCompat(conv)
-                        val messages = mutableListOf<MsgRecord>()
-                        var lastMsgId = 0L
-                        var batchCount = 0
+                            val contact = config.toContactCompat(conv)
+                            Log.i("Exporting conversation: chatType=${conv.chatType}, peerUid=${conv.peerUid}, peerUin=${conv.peerUin}, peerName=${conv.peerName}")
 
-                        // paginate: getMsgs with msgId=0 first, then use last msg's msgId
-                        while (!isCancelled && !notifier.isCancelled) {
-                            val batch = getMessagesSync(msgService, contact, lastMsgId, 50)
-                            if (batch.isEmpty()) break
+                            if (!firstConv) writer.write(",")
+                            firstConv = false
 
-                            // filter by time range and collect
-                            var outOfRange = false
-                            for (msg in batch) {
-                                val msgTime = msg.msgTime
-                                if (msgTime in startTime..endTime) {
-                                    messages.add(msg)
+                            val convHeader = JSONObject()
+                            convHeader.put("chatType", conv.chatType)
+                            convHeader.put("chatTypeStr", MessageJsonConverter.getChatTypeStr(conv.chatType))
+                            convHeader.put("peerUid", conv.peerUid)
+                            convHeader.put("peerUin", conv.peerUin)
+                            convHeader.put("peerName", conv.peerName)
+
+                            writer.write(convHeader.toString())
+                            writer.write(",\"messages\":[")
+
+                            var lastMsgId = 0L
+                            var batchCount = 0
+                            var convMsgCount = 0
+                            var firstMsg = true
+
+                            while (!isCancelled && !notifier.isCancelled) {
+                                val batch = getMessagesSync(msgService, contact, lastMsgId, PAGE_SIZE, true)
+                                if (batch.isEmpty()) {
+                                    Log.i("  Batch $batchCount: empty, stopping")
+                                    break
                                 }
-                                if (msgTime < startTime) {
-                                    outOfRange = true
+
+                                // The NTQQ kernel re-includes the anchor msgId in the result.
+                                // Filter out the anchor to avoid infinite loops.
+                                val filtered = if (lastMsgId != 0L) {
+                                    batch.filter { it.msgId != lastMsgId }
+                                } else {
+                                    batch
+                                }
+                                if (filtered.isEmpty()) {
+                                    Log.i("  Batch $batchCount: all messages filtered as anchor (lastMsgId=$lastMsgId), stopping")
+                                    break
+                                }
+
+                                // Log batch details for diagnostics
+                                val firstInBatch = filtered.first()
+                                val lastInBatch = filtered.last()
+                                Log.i("  Batch $batchCount: batch.size=${batch.size}, filtered.size=${filtered.size}, " +
+                                        "first.msgId=${firstInBatch.msgId}, first.msgSeq=${firstInBatch.msgSeq}, first.msgTime=${firstInBatch.msgTime} (${java.util.Date(firstInBatch.msgTime * 1000)}), " +
+                                        "last.msgId=${lastInBatch.msgId}, last.msgSeq=${lastInBatch.msgSeq}, last.msgTime=${lastInBatch.msgTime} (${java.util.Date(lastInBatch.msgTime * 1000)})")
+
+                                // queryOrder=true returns messages in ASCENDING order (oldest first, newest last).
+                                // Process messages in the time range [startTime, endTime].
+                                for (msg in filtered) {
+                                    val msgTime = msg.msgTime
+                                    if (msgTime in startTime..endTime) {
+                                        if (!firstMsg) writer.write(",")
+                                        firstMsg = false
+                                        val msgJson = MessageJsonConverter.convertMsgRecord(msg, includeBinary)
+                                        writer.write(msgJson.toString())
+                                        convMsgCount++
+                                    }
+                                }
+
+                                // With ascending order, use the OLDEST message's msgId (filtered.first())
+                                // as the next anchor so getMsgs returns the next page of older messages.
+                                lastMsgId = firstInBatch.msgId
+                                batchCount++
+
+                                if (batchCount % 5 == 0) {
+                                    notifier.updateProgress(conversationIndex, selected.size, conv.peerName, convMsgCount)
+                                }
+
+                                if (batch.size < PAGE_SIZE) {
+                                    Log.i("  Batch $batchCount: batch.size < $PAGE_SIZE, stopping (end of history)")
+                                    break
+                                }
+                                // With ascending order, if the newest message in this batch is older
+                                // than startTime, all subsequent batches will also be older - stop.
+                                if (lastInBatch.msgTime < startTime) {
+                                    Log.i("  Batch $batchCount: lastInBatch.msgTime=${lastInBatch.msgTime} < startTime=$startTime, stopping (all older)")
+                                    break
                                 }
                             }
 
-                            // update lastMsgId for next page (oldest message in this batch)
-                            lastMsgId = batch.last().msgId
-                            batchCount++
-
-                            // update notification periodically
-                            if (batchCount % 5 == 0) {
-                                notifier.updateProgress(conversationIndex, selected.size, conv.peerName, messages.size)
-                            }
-
-                            if (batch.size < 50 || outOfRange) break
-                        }
-
-                        totalMessages += messages.size
-
-                        // write conversation JSON
-                        if (!firstConv) writer.write(",")
-                        firstConv = false
-
-                        val convJson = JSONObject()
-                        convJson.put("chatType", conv.chatType)
-                        convJson.put("chatTypeStr", MessageJsonConverter.getChatTypeStr(conv.chatType))
-                        convJson.put("peerUid", conv.peerUid)
-                        convJson.put("peerUin", conv.peerUin)
-                        convJson.put("peerName", conv.peerName)
-                        convJson.put("messageCount", messages.size)
-
-                        writer.write(convJson.toString())
-                        writer.write(",\"messages\":[")
-
-                        var firstMsg = true
-                        for (msg in messages) {
-                            if (!firstMsg) writer.write(",")
-                            firstMsg = false
-                            val msgJson = MessageJsonConverter.convertMsgRecord(msg, includeBinary)
-                            writer.write(msgJson.toString())
+                            writer.write("]}")
+                            totalMessages += convMsgCount
+                            Log.i("Conversation ${conv.peerName}: exported $convMsgCount messages in $batchCount batches")
                         }
 
                         writer.write("]}")
+                        writer.flush()
                     }
-
-                    writer.write("]}")
-                    writer.flush()
                 }
             }
 
@@ -177,11 +218,16 @@ class ChatExportSession(private val context: Context) {
             } else {
                 notifier.showSuccess(totalMessages, conversationIndex)
                 SyncUtils.runOnUiThread { Toasts.success(context, "导出完成，共 $totalMessages 条消息") }
+                Log.i("Export complete: $totalMessages messages from $conversationIndex conversations")
             }
         } catch (e: Exception) {
             Log.e(e)
-            notifier.showError("导出失败: ${e.message}")
-            SyncUtils.runOnUiThread { Toasts.error(context, "导出失败: ${e.message}") }
+            Log.e("Export failed: uri=$outputUri, conversations=${selected.size}, startTime=$startTime, endTime=$endTime, includeBinary=$includeBinary")
+            val errorMsg = e.message ?: "未知错误"
+            notifier.showError("导出失败: $errorMsg")
+            SyncUtils.runOnUiThread { Toasts.error(context, "导出失败: $errorMsg") }
+        } finally {
+            notificationHelper?.cleanup()
         }
     }
 
@@ -189,18 +235,19 @@ class ChatExportSession(private val context: Context) {
         service: KernelMsgServiceCompat,
         contact: ContactCompat,
         msgId: Long,
-        count: Int
+        count: Int,
+        queryOrder: Boolean = true
     ): List<MsgRecord> {
         val result = mutableListOf<MsgRecord>()
-        val latch = java.util.concurrent.CountDownLatch(1)
+        val latch = CountDownLatch(1)
         var error: Throwable? = null
 
         try {
-            service.getMsgs(contact, msgId, count, false) { resultCode, errMsg, msgList ->
+            service.getMsgs(contact, msgId, count, queryOrder) { resultCode, errMsg, msgList ->
                 if (resultCode == 0 && msgList != null) {
                     result.addAll(msgList)
                 } else if (resultCode != 0) {
-                    Log.e("ChatExport: getMsgs failed, code=$resultCode, msg=$errMsg")
+                    Log.e("getMsgs failed: code=$resultCode, msg=$errMsg, msgId=$msgId, count=$count, queryOrder=$queryOrder")
                 }
                 latch.countDown()
             }
@@ -210,12 +257,15 @@ class ChatExportSession(private val context: Context) {
         }
 
         try {
-            latch.await(30, java.util.concurrent.TimeUnit.SECONDS)
+            val awaitSuccess = latch.await(30, TimeUnit.SECONDS)
+            if (!awaitSuccess) {
+                Log.e("getMsgs timed out after 30s: msgId=$msgId, count=$count, queryOrder=$queryOrder, contact=$contact")
+            }
         } catch (e: InterruptedException) {
             Log.e(e)
         }
 
-        error?.let { Log.e(it) }
+        error?.let { Log.e("getMsgs exception", it) }
         return result
     }
 }

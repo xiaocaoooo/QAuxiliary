@@ -80,7 +80,10 @@ object MessageJsonConverter {
         json.put("directMsgFlag", msg.directMsgFlag)
         json.put("editable", msg.editable)
         json.put("feedId", msg.feedId ?: "")
-        if (msg.fileGroupSize != null) json.put("fileGroupSize", msg.fileGroupSize as Int)
+        if (msg.fileGroupSize != null) {
+            json.put("fileGroupSize", (msg.fileGroupSize as? Number)?.toInt() ?: 0)
+        }
+
 
         val emojiLikes = msg.emojiLikesList
         if (emojiLikes != null && emojiLikes.isNotEmpty()) {
@@ -162,32 +165,44 @@ object MessageJsonConverter {
         json.put("elementType", elem.elementType)
         json.put("elementTypeStr", ELEM_TYPE_MAP[elem.elementType] ?: "UNKNOWN")
         json.put("elementId", elem.elementId)
+        // Each element getter may throw NoSuchMethodError on older QQ versions where
+        // the stub has newer fields than the runtime class. Guard each branch so one
+        // missing element type doesn't crash the entire export.
+        fun tryPut(key: String, value: Any?) {
+            if (value != null) {
+                try {
+                    json.put(key, value)
+                } catch (e: Exception) {
+                    // ignore conversion errors for this element
+                }
+            }
+        }
         when (elem.elementType) {
-            1 -> elem.textElement?.let { json.put("textElement", convertTextElement(it)) }
-            2 -> elem.picElement?.let { json.put("picElement", convertPicElement(it, includeBinary)) }
-            3 -> elem.fileElement?.let { json.put("fileElement", convertFileElement(it, includeBinary)) }
-            4 -> elem.pttElement?.let { json.put("pttElement", convertPttElement(it, includeBinary)) }
-            5 -> elem.videoElement?.let { json.put("videoElement", convertVideoElement(it, includeBinary)) }
-            6 -> elem.faceElement?.let { json.put("faceElement", convertFaceElement(it)) }
-            7 -> elem.replyElement?.let { json.put("replyElement", convertReplyElement(it)) }
-            8 -> elem.grayTipElement?.let { json.put("grayTipElement", convertGrayTipElement(it)) }
-            9 -> elem.walletElement?.let { json.put("walletElement", convertWalletElement(it)) }
-            10 -> elem.arkElement?.let { json.put("arkElement", convertArkElement(it)) }
-            11 -> elem.marketFaceElement?.let { json.put("marketFaceElement", convertMarketFaceElement(it)) }
-            12 -> elem.liveGiftElement?.let { json.put("liveGiftElement", convertLiveGiftElement(it)) }
-            13 -> elem.structLongMsgElement?.let { json.put("structLongMsgElement", convertStructLongMsgElement(it)) }
-            14 -> elem.markdownElement?.let { json.put("markdownElement", convertMarkdownElement(it)) }
-            15 -> elem.giphyElement?.let { json.put("giphyElement", convertGiphyElement(it)) }
-            16 -> elem.multiForwardMsgElement?.let { json.put("multiForwardMsgElement", convertMultiForwardMsgElement(it)) }
-            17 -> elem.inlineKeyboardElement?.let { json.put("inlineKeyboardElement", convertInlineKeyboardElement(it)) }
-            18 -> elem.textGiftElement?.let { json.put("textGiftElement", convertTextGiftElement(it)) }
-            19 -> elem.calendarElement?.let { json.put("calendarElement", convertCalendarElement(it)) }
-            20 -> elem.yoloGameResultElement?.let { json.put("yoloGameResultElement", convertYoloGameResultElement(it)) }
-            21 -> elem.avRecordElement?.let { json.put("avRecordElement", convertAVRecordElement(it)) }
-            22 -> elem.structMsgElement?.let { json.put("structMsgElement", convertStructMsgElement(it)) }
-            26 -> elem.tofuRecordElement?.let { json.put("tofuRecordElement", convertTofuRecordElement(it)) }
-            27 -> elem.faceBubbleElement?.let { json.put("faceBubbleElement", convertFaceBubbleElement(it)) }
-            28 -> elem.shareLocationElement?.let { json.put("shareLocationElement", convertShareLocationElement(it)) }
+            1 -> try { elem.textElement?.let { json.put("textElement", convertTextElement(it)) } } catch (_: Throwable) {}
+            2 -> try { elem.picElement?.let { json.put("picElement", convertPicElement(it, includeBinary)) } } catch (_: Throwable) {}
+            3 -> try { elem.fileElement?.let { json.put("fileElement", convertFileElement(it, includeBinary)) } } catch (_: Throwable) {}
+            4 -> try { elem.pttElement?.let { json.put("pttElement", convertPttElement(it, includeBinary)) } } catch (_: Throwable) {}
+            5 -> try { elem.videoElement?.let { json.put("videoElement", convertVideoElement(it, includeBinary)) } } catch (_: Throwable) {}
+            6 -> try { elem.faceElement?.let { json.put("faceElement", convertFaceElement(it)) } } catch (_: Throwable) {}
+            7 -> try { elem.replyElement?.let { json.put("replyElement", convertReplyElement(it)) } } catch (_: Throwable) {}
+            8 -> try { elem.grayTipElement?.let { json.put("grayTipElement", convertGrayTipElement(it)) } } catch (_: Throwable) {}
+            9 -> try { elem.walletElement?.let { json.put("walletElement", convertWalletElement(it)) } } catch (_: Throwable) {}
+            10 -> try { elem.arkElement?.let { json.put("arkElement", convertArkElement(it)) } } catch (_: Throwable) {}
+            11 -> try { elem.marketFaceElement?.let { json.put("marketFaceElement", convertMarketFaceElement(it)) } } catch (_: Throwable) {}
+            12 -> try { elem.liveGiftElement?.let { json.put("liveGiftElement", convertLiveGiftElement(it)) } } catch (_: Throwable) {}
+            13 -> try { elem.structLongMsgElement?.let { json.put("structLongMsgElement", convertStructLongMsgElement(it)) } } catch (_: Throwable) {}
+            14 -> try { elem.markdownElement?.let { json.put("markdownElement", convertMarkdownElement(it)) } } catch (_: Throwable) {}
+            15 -> try { elem.giphyElement?.let { json.put("giphyElement", convertGiphyElement(it)) } } catch (_: Throwable) {}
+            16 -> try { elem.multiForwardMsgElement?.let { json.put("multiForwardMsgElement", convertMultiForwardMsgElement(it)) } } catch (_: Throwable) {}
+            17 -> try { elem.inlineKeyboardElement?.let { json.put("inlineKeyboardElement", convertInlineKeyboardElement(it)) } } catch (_: Throwable) {}
+            18 -> try { elem.textGiftElement?.let { json.put("textGiftElement", convertTextGiftElement(it)) } } catch (_: Throwable) {}
+            19 -> try { elem.calendarElement?.let { json.put("calendarElement", convertCalendarElement(it)) } } catch (_: Throwable) {}
+            20 -> try { elem.yoloGameResultElement?.let { json.put("yoloGameResultElement", convertYoloGameResultElement(it)) } } catch (_: Throwable) {}
+            21 -> try { elem.avRecordElement?.let { json.put("avRecordElement", convertAVRecordElement(it)) } } catch (_: Throwable) {}
+            22 -> try { elem.structMsgElement?.let { json.put("structMsgElement", convertStructMsgElement(it)) } } catch (_: Throwable) {}
+            26 -> try { elem.tofuRecordElement?.let { json.put("tofuRecordElement", convertTofuRecordElement(it)) } } catch (_: Throwable) {}
+            27 -> try { elem.faceBubbleElement?.let { json.put("faceBubbleElement", convertFaceBubbleElement(it)) } } catch (_: Throwable) {}
+            28 -> try { elem.shareLocationElement?.let { json.put("shareLocationElement", convertShareLocationElement(it)) } } catch (_: Throwable) {}
         }
         return json
     }
@@ -223,24 +238,24 @@ object MessageJsonConverter {
         json.put("fileSize", e.fileSize)
         json.put("fileUuid", e.fileUuid ?: "")
         json.put("fileSubId", e.fileSubId ?: "")
-        json.put("fileBizId", e.fileBizId)
+        e.fileBizId?.let { json.put("fileBizId", it) }
         json.put("md5HexStr", e.md5HexStr ?: "")
         json.put("picWidth", e.picWidth)
         json.put("picHeight", e.picHeight)
-        json.put("picType", e.picType)
+        e.picType?.let { json.put("picType", it) }
         json.put("picSubType", e.picSubType)
         json.put("original", e.original)
-        json.put("isFlashPic", e.isFlashPic)
+        e.isFlashPic?.let { json.put("isFlashPic", it) }
         json.put("originImageMd5", e.originImageMd5 ?: "")
-        json.put("originImageUrl", e.originImageUrl)
+        e.originImageUrl?.let { json.put("originImageUrl", it) }
         json.put("sourcePath", e.sourcePath ?: "")
         json.put("summary", e.summary ?: "")
         json.put("thumbFileSize", e.thumbFileSize)
-        json.put("transferStatus", e.transferStatus)
-        json.put("progress", e.progress)
-        json.put("invalidState", e.invalidState)
+        e.transferStatus?.let { json.put("transferStatus", it) }
+        e.progress?.let { json.put("progress", it) }
+        e.invalidState?.let { json.put("invalidState", it) }
         json.put("downloadIndex", e.downloadIndex ?: "")
-        json.put("emojiFrom", e.emojiFrom)
+        e.emojiFrom?.let { json.put("emojiFrom", it) }
         if (includeBinary) {
             e.thumbPath?.let { tp ->
                 val tpJson = JSONObject()
@@ -257,8 +272,8 @@ object MessageJsonConverter {
         json.put("fileSize", e.fileSize)
         json.put("fileUuid", e.fileUuid ?: "")
         json.put("fileSubId", e.fileSubId ?: "")
-        json.put("fileBizId", e.fileBizId)
-        json.put("fileId", e.fileId)
+        e.fileBizId?.let { json.put("fileBizId", it) }
+        e.fileId?.let { json.put("fileId", it) }
         json.put("md5HexStr", e.md5HexStr ?: "")
         json.put("duration", e.duration)
         json.put("formatType", e.formatType)
@@ -267,11 +282,11 @@ object MessageJsonConverter {
         json.put("autoConvertText", e.autoConvertText)
         json.put("canConvert2Text", e.canConvert2Text)
         json.put("text", e.text ?: "")
-        json.put("playState", e.playState)
-        json.put("progress", e.progress)
-        json.put("transferStatus", e.transferStatus)
-        json.put("translateStatus", e.translateStatus)
-        json.put("invalidState", e.invalidState)
+        e.playState?.let { json.put("playState", it) }
+        e.progress?.let { json.put("progress", it) }
+        e.transferStatus?.let { json.put("transferStatus", it) }
+        e.translateStatus?.let { json.put("translateStatus", it) }
+        e.invalidState?.let { json.put("invalidState", it) }
         if (includeBinary) { json.put("filePath", e.filePath ?: "") }
         return json
     }
@@ -282,24 +297,24 @@ object MessageJsonConverter {
         json.put("fileSize", e.fileSize)
         json.put("fileUuid", e.fileUuid ?: "")
         json.put("fileSubId", e.fileSubId ?: "")
-        json.put("fileBizId", e.fileBizId)
+        e.fileBizId?.let { json.put("fileBizId", it) }
         json.put("fileMd5", e.fileMd5 ?: "")
         json.put("file10MMd5", e.file10MMd5 ?: "")
         json.put("fileSha", e.fileSha ?: "")
         json.put("fileSha3", e.fileSha3 ?: "")
-        json.put("fileTransType", e.fileTransType)
-        json.put("fileGroupIndex", e.fileGroupIndex)
+        e.fileTransType?.let { json.put("fileTransType", it) }
+        e.fileGroupIndex?.let { json.put("fileGroupIndex", it) }
         json.put("folderId", e.folderId ?: "")
-        json.put("subElementType", e.subElementType)
+        e.subElementType?.let { json.put("subElementType", it) }
         json.put("thumbFileSize", e.thumbFileSize)
         json.put("thumbMd5", e.thumbMd5 ?: "")
-        json.put("picWidth", e.picWidth)
-        json.put("picHeight", e.picHeight)
-        json.put("videoDuration", e.videoDuration)
-        json.put("progress", e.progress)
-        json.put("transferStatus", e.transferStatus)
-        json.put("invalidState", e.invalidState)
-        json.put("expireTime", e.expireTime)
+        e.picWidth?.let { json.put("picWidth", it) }
+        e.picHeight?.let { json.put("picHeight", it) }
+        e.videoDuration?.let { json.put("videoDuration", it) }
+        e.progress?.let { json.put("progress", it) }
+        e.transferStatus?.let { json.put("transferStatus", it) }
+        e.invalidState?.let { json.put("invalidState", it) }
+        e.expireTime?.let { json.put("expireTime", it) }
         if (includeBinary) {
             json.put("filePath", e.filePath ?: "")
             e.picThumbPath?.let { tp ->
@@ -317,7 +332,7 @@ object MessageJsonConverter {
         json.put("fileSize", e.fileSize)
         json.put("fileUuid", e.fileUuid ?: "")
         json.put("fileSubId", e.fileSubId ?: "")
-        json.put("fileBizId", e.fileBizId)
+        e.fileBizId?.let { json.put("fileBizId", it) }
         json.put("fileTime", e.fileTime)
         json.put("fileFormat", e.fileFormat)
         json.put("busiType", e.busiType)
@@ -328,9 +343,9 @@ object MessageJsonConverter {
         json.put("thumbWidth", e.thumbWidth)
         json.put("thumbHeight", e.thumbHeight)
         json.put("thumbSize", e.thumbSize)
-        json.put("progress", e.progress)
-        json.put("transferStatus", e.transferStatus)
-        json.put("invalidState", e.invalidState)
+        e.progress?.let { json.put("progress", it) }
+        e.transferStatus?.let { json.put("transferStatus", it) }
+        e.invalidState?.let { json.put("invalidState", it) }
         if (includeBinary) {
             json.put("filePath", e.filePath ?: "")
             e.thumbPath?.let { tp ->
@@ -348,17 +363,17 @@ object MessageJsonConverter {
         json.put("replyMsgClientSeq", e.replyMsgClientSeq)
         json.put("replayMsgSeq", e.replayMsgSeq)
         json.put("replayMsgRootMsgId", e.replayMsgRootMsgId)
+        e.replayMsgRootCommentCnt?.let { json.put("replayMsgRootCommentCnt", it) }
         json.put("replayMsgRootSeq", e.replayMsgRootSeq)
-        json.put("replayMsgRootCommentCnt", e.replayMsgRootCommentCnt)
         json.put("replyMsgTime", e.replyMsgTime)
         json.put("replyMsgRevokeType", e.replyMsgRevokeType)
-        json.put("originalMsgState", e.originalMsgState)
+        e.originalMsgState?.let { json.put("originalMsgState", it) }
         json.put("senderUid", e.senderUid)
         json.put("senderUidStr", e.senderUidStr ?: "")
         json.put("sourceMsgExpired", e.sourceMsgExpired)
         json.put("sourceMsgIsIncPic", e.sourceMsgIsIncPic)
         json.put("sourceMsgText", e.sourceMsgText ?: "")
-        json.put("sourceMsgIdInRecords", e.sourceMsgIdInRecords)
+        e.sourceMsgIdInRecords?.let { json.put("sourceMsgIdInRecords", it) }
         json.put("anonymousNickName", e.anonymousNickName ?: "")
         return json
     }
@@ -368,23 +383,23 @@ object MessageJsonConverter {
         json.put("faceIndex", e.faceIndex)
         json.put("faceText", e.faceText ?: "")
         json.put("faceType", e.faceType)
-        json.put("imageType", e.imageType)
-        json.put("msgType", e.msgType)
+        e.imageType?.let { json.put("imageType", it) }
+        e.msgType?.let { json.put("msgType", it) }
         json.put("packId", e.packId ?: "")
         json.put("stickerId", e.stickerId ?: "")
-        json.put("stickerType", e.stickerType)
-        json.put("sourceType", e.sourceType)
-        json.put("pokeType", e.pokeType)
-        json.put("pokeFlag", e.pokeFlag)
-        json.put("pokeStrength", e.pokeStrength)
-        json.put("doubleHit", e.doubleHit)
-        json.put("faceBubbleCount", e.faceBubbleCount)
-        json.put("randomType", e.randomType)
+        e.stickerType?.let { json.put("stickerType", it) }
+        e.sourceType?.let { json.put("sourceType", it) }
+        e.pokeType?.let { json.put("pokeType", it) }
+        e.pokeFlag?.let { json.put("pokeFlag", it) }
+        e.pokeStrength?.let { json.put("pokeStrength", it) }
+        e.doubleHit?.let { json.put("doubleHit", it) }
+        e.faceBubbleCount?.let { json.put("faceBubbleCount", it) }
+        e.randomType?.let { json.put("randomType", it) }
         json.put("oldVersionStr", e.oldVersionStr ?: "")
         json.put("resultId", e.resultId ?: "")
         json.put("spokeSummary", e.spokeSummary ?: "")
         json.put("surpriseId", e.surpriseId ?: "")
-        json.put("vaspokeId", e.vaspokeId)
+        e.vaspokeId?.let { json.put("vaspokeId", it) }
         json.put("vaspokeName", e.vaspokeName ?: "")
         json.put("vaspokeMinver", e.vaspokeMinver ?: "")
         return json
@@ -456,7 +471,7 @@ object MessageJsonConverter {
     fun convertArkElement(e: ArkElement): JSONObject {
         val json = JSONObject()
         json.put("bytesData", e.bytesData ?: "")
-        json.put("subElementType", e.subElementType)
+        e.subElementType?.let { json.put("subElementType", it) }
         e.linkInfo?.let { json.put("linkInfo", convertLinkInfo(it)) }
         return json
     }
@@ -474,14 +489,14 @@ object MessageJsonConverter {
         json.put("subType", e.subType)
         json.put("mediaType", e.mediaType)
         json.put("faceInfo", e.faceInfo)
-        json.put("emojiType", e.emojiType)
+        e.emojiType?.let { json.put("emojiType", it) }
         json.put("emojiPackageId", e.emojiPackageId)
         json.put("imageWidth", e.imageWidth)
         json.put("imageHeight", e.imageHeight)
-        json.put("startTime", e.startTime)
-        json.put("endTime", e.endTime)
-        json.put("hasIpProduct", e.hasIpProduct)
-        json.put("sourceType", e.sourceType)
+        e.startTime?.let { json.put("startTime", it) }
+        e.endTime?.let { json.put("endTime", it) }
+        e.hasIpProduct?.let { json.put("hasIpProduct", it) }
+        e.sourceType?.let { json.put("sourceType", it) }
         json.put("sourceName", e.sourceName ?: "")
         json.put("sourceTypeName", e.sourceTypeName ?: "")
         json.put("sourceJumpUrl", e.sourceJumpUrl ?: "")

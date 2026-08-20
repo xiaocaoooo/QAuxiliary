@@ -189,6 +189,36 @@ public class SafUtils {
 
     private static final HashMap<String, ParcelFileDescriptor> sCachedFileDescriptors = new HashMap<>();
 
+    /**
+     * Close and remove all cached {@link ParcelFileDescriptor} entries. Call this before opening a
+     * new file descriptor for export (or any other scenario where a fresh descriptor is required)
+     * to avoid "Bad file descriptor" errors caused by stale cached entries.
+     */
+    public static void clearCache() {
+        synchronized (sCachedFileDescriptors) {
+            for (ParcelFileDescriptor fd : sCachedFileDescriptors.values()) {
+                try {
+                    fd.close();
+                } catch (IOException ignored) {
+                    // ignore close exceptions, we are clearing the cache anyway
+                }
+            }
+            sCachedFileDescriptors.clear();
+        }
+    }
+
+    /**
+     * Whether the given open mode is a write operation. For write operations the cache is bypassed
+     * since a fresh descriptor is always required (e.g. "wt" truncates the file on open).
+     *
+     * @param mode the open mode, one of "r", "w", "wt", "wa", "rw" or "rwt"
+     * @return {@code true} if the mode writes to the file
+     */
+    private static boolean isWriteMode(@NonNull String mode) {
+        // any mode that contains 'w' is a write operation, only "r" is read-only
+        return mode.indexOf('w') >= 0;
+    }
+
     private static void checkMode(@Nullable String mode) {
         // Can be "r", "w", "wt", "wa", "rw" or "rwt".
         if (!"r".equals(mode) && !"w".equals(mode) && !"wt".equals(mode) && !"wa".equals(mode)
@@ -214,23 +244,30 @@ public class SafUtils {
         Objects.requireNonNull(context, "context");
         Objects.requireNonNull(uri, "uri");
         checkMode(mode);
+        // For write operations we always want a fresh descriptor, so bypass the cache entirely.
+        boolean writeMode = isWriteMode(mode);
         try {
             ParcelFileDescriptor fd = context.getContentResolver().openFileDescriptor(uri, mode);
             if (fd == null) {
                 throw new IOException("Failed to open " + uri + ", is the provider still running?");
             }
-            ParcelFileDescriptor dup = fd.dup();
-            synchronized (sCachedFileDescriptors) {
-                ParcelFileDescriptor old = sCachedFileDescriptors.put(mode + "|" + uri, dup);
-                if (old != null) {
-                    old.close();
+            if (!writeMode) {
+                ParcelFileDescriptor dup = fd.dup();
+                synchronized (sCachedFileDescriptors) {
+                    ParcelFileDescriptor old = sCachedFileDescriptors.put(mode + "|" + uri, dup);
+                    if (old != null) {
+                        old.close();
+                    }
                 }
-                sCachedFileDescriptors.put(mode + "|" + uri, dup);
             }
             return fd;
         } catch (SecurityException se) {
             // the access is denied, maybe there is an activity recreation?
             // try to open the input stream by a cached file descriptor
+            if (writeMode) {
+                // no cached fd for write operations, re-throw the exception
+                throw se;
+            }
             ParcelFileDescriptor dup = null;
             synchronized (sCachedFileDescriptors) {
                 ParcelFileDescriptor cached = sCachedFileDescriptors.get(mode + "|" + uri);

@@ -191,12 +191,16 @@ class ChatExportConfigFragment : BaseRootLayoutFragment() {
     private fun showDatePicker(isStart: Boolean) {
         val cal = Calendar.getInstance()
         DatePickerDialog(requireContext(), { _, year, month, day ->
-            cal.set(year, month, day, 0, 0, 0)
-            val time = cal.timeInMillis
             if (isStart) {
+                cal.set(year, month, day, 0, 0, 0)
+                cal.set(Calendar.MILLISECOND, 0)
+                val time = cal.timeInMillis
                 customStartTime = time
                 btnStartDate?.text = "开始: ${SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date(time))}"
             } else {
+                cal.set(year, month, day, 23, 59, 59)
+                cal.set(Calendar.MILLISECOND, 999)
+                val time = cal.timeInMillis
                 customEndTime = time
                 btnEndDate?.text = "结束: ${SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date(time))}"
             }

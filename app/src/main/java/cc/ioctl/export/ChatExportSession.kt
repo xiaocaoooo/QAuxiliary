@@ -194,9 +194,11 @@ class ChatExportSession(private val context: Context) {
         }
         executor.shutdown()
 
+        var firstWritten = true
         for (i in selected.indices) {
             val result = conversationResults[i] ?: continue
-            if (i > 0) writer.write(",")
+            if (!firstWritten) writer.write(",")
+            firstWritten = false
             writer.write(result.first)
         }
 
@@ -375,11 +377,21 @@ class ChatExportSession(private val context: Context) {
                 val msgTime = msg.msgTime
                 if (msgTime in startTime..endTime) {
                     val msgJson = MessageJsonConverter.convertMsgRecord(msg, includeBinary, exportFields)
-                    msgJson.put("chatType", conv.chatType)
-                    msgJson.put("chatTypeStr", MessageJsonConverter.getChatTypeStr(conv.chatType))
-                    msgJson.put("peerUid", conv.peerUid)
-                    msgJson.put("peerUin", conv.peerUin)
-                    msgJson.put("peerName", conv.peerName)
+                    if (exportFields == null || exportFields.contains("chatType")) {
+                        msgJson.put("chatType", conv.chatType)
+                    }
+                    if (exportFields == null || exportFields.contains("chatTypeStr")) {
+                        msgJson.put("chatTypeStr", MessageJsonConverter.getChatTypeStr(conv.chatType))
+                    }
+                    if (exportFields == null || exportFields.contains("peerUid")) {
+                        msgJson.put("peerUid", conv.peerUid)
+                    }
+                    if (exportFields == null || exportFields.contains("peerUin")) {
+                        msgJson.put("peerUin", conv.peerUin)
+                    }
+                    if (exportFields == null || exportFields.contains("peerName")) {
+                        msgJson.put("peerName", conv.peerName)
+                    }
                     val line = msgJson.toString()
                     synchronized(writerLock) {
                         writer.write(line)

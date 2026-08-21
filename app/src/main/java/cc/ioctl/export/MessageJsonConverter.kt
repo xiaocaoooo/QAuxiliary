@@ -36,6 +36,20 @@ object MessageJsonConverter {
 
     fun getElemTypeStr(elemType: Int): String = ELEM_TYPE_MAP[elemType] ?: "UNKNOWN"
 
+    fun convertMsgRecord(msg: MsgRecord, includeBinary: Boolean, exportFields: Set<String>?): JSONObject {
+        val json = convertMsgRecord(msg, includeBinary)
+        if (exportFields == null || exportFields.isEmpty()) {
+            return json
+        }
+        val filtered = JSONObject()
+        for (key in exportFields) {
+            if (json.has(key)) {
+                filtered.put(key, json.get(key))
+            }
+        }
+        return filtered
+    }
+
     fun convertMsgRecord(msg: MsgRecord, includeBinary: Boolean): JSONObject {
         val json = JSONObject()
         json.put("msgId", msg.msgId)

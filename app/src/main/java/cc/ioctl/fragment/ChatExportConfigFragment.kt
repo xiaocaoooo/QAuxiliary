@@ -14,6 +14,8 @@ import androidx.core.content.res.ResourcesCompat
 import cc.ioctl.export.ChatConversationInfo
 import cc.ioctl.export.ChatExportConfig
 import cc.ioctl.export.ChatExportSession
+import cc.ioctl.export.EXPORTABLE_FIELDS
+import cc.ioctl.export.OutputFormat
 import cc.ioctl.export.TimeRangePreset
 import io.github.qauxv.R
 import io.github.qauxv.activity.SettingsUiFragmentHostActivity
@@ -39,6 +41,12 @@ class ChatExportConfigFragment : BaseRootLayoutFragment() {
     private var btnStartDate: Button? = null
     private var btnEndDate: Button? = null
     private var cbBinary: CheckBox? = null
+    private var radioGroupFormat: RadioGroup? = null
+    private var cbExportFields: CheckBox? = null
+    private var btnSelectFields: Button? = null
+    private var tvSelectedFields: TextView? = null
+    private var etThreadCount: android.widget.EditText? = null
+    private val selectedFields = mutableSetOf<String>()
 
     override fun doOnCreateView(
         inflater: LayoutInflater,
@@ -133,11 +141,74 @@ class ChatExportConfigFragment : BaseRootLayoutFragment() {
             dateContainer.visibility = if (visible) View.VISIBLE else View.GONE
         }
 
+        val tvFormatLabel = TextView(ctx).apply {
+            text = "输出格式"
+            setTextColor(firstTextColor)
+            textSize = 16f
+        }
+        root.addView(tvFormatLabel)
+
+        radioGroupFormat = RadioGroup(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        for (format in OutputFormat.values()) {
+            val rb = android.widget.RadioButton(ctx).apply {
+                text = format.displayName
+                setTextColor(firstTextColor)
+                id = format.ordinal
+            }
+            radioGroupFormat!!.addView(rb)
+        }
+        (radioGroupFormat!!.getChildAt(0) as android.widget.RadioButton).isChecked = true
+        root.addView(radioGroupFormat!!)
+
+        cbExportFields = CheckBox(ctx).apply {
+            text = "自定义导出字段（不勾选则导出全部字段）"
+            setTextColor(firstTextColor)
+            setOnCheckedChangeListener { _, isChecked ->
+                btnSelectFields?.visibility = if (isChecked) View.VISIBLE else View.GONE
+                tvSelectedFields?.visibility = if (isChecked) View.VISIBLE else View.GONE
+            }
+        }
+        root.addView(cbExportFields!!)
+
+        btnSelectFields = Button(ctx).apply {
+            text = "选择导出字段"
+            visibility = View.GONE
+            setOnClickListener {
+                showFieldSelectionDialog()
+            }
+        }
+        root.addView(btnSelectFields!!)
+
+        tvSelectedFields = TextView(ctx).apply {
+            text = "已选 0 个字段"
+            setTextColor(firstTextColor)
+            visibility = View.GONE
+            setPadding(0, mar / 2, 0, mar)
+        }
+        root.addView(tvSelectedFields!!)
+
         cbBinary = CheckBox(ctx).apply {
             text = "导出二进制文件本地路径（图片/语音/视频等）"
             setTextColor(firstTextColor)
         }
         root.addView(cbBinary!!)
+
+        val tvThreadLabel = TextView(ctx).apply {
+            text = "并发线程数（1-8，1 为单线程）"
+            setTextColor(firstTextColor)
+            textSize = 16f
+        }
+        root.addView(tvThreadLabel)
+
+        etThreadCount = android.widget.EditText(ctx).apply {
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            hint = "1"
+            setText("1")
+            setTextColor(firstTextColor)
+        }
+        root.addView(etThreadCount!!)
 
         val btnExport = Button(ctx).apply {
             text = "开始导出"
@@ -207,6 +278,29 @@ class ChatExportConfigFragment : BaseRootLayoutFragment() {
         }, cal.get(Calendar.YEAR), cal.get(Calendar.MONTH), cal.get(Calendar.DAY_OF_MONTH)).show()
     }
 
+    private fun showFieldSelectionDialog() {
+        val ctx = requireContext()
+        val fields = EXPORTABLE_FIELDS
+        val checkedItems = BooleanArray(fields.size) { i -> fields[i].first in selectedFields }
+        val displayNames = fields.map { it.second }.toTypedArray()
+
+        android.app.AlertDialog.Builder(ctx)
+            .setTitle("选择导出字段")
+            .setMultiChoiceItems(displayNames, checkedItems) { _, which, isChecked ->
+                val fieldName = fields[which].first
+                if (isChecked) {
+                    selectedFields.add(fieldName)
+                } else {
+                    selectedFields.remove(fieldName)
+                }
+            }
+            .setPositiveButton("确定") { _, _ ->
+                tvSelectedFields?.text = "已选 ${selectedFields.size} 个字段"
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
     private fun startExport() {
         val ctx = requireContext()
         if (selectedConversations.isEmpty()) {
@@ -226,19 +320,27 @@ class ChatExportConfigFragment : BaseRootLayoutFragment() {
             }
         }
 
+        val outputFormat = OutputFormat.values()[radioGroupFormat!!.checkedRadioButtonId]
+        val exportFields = if (cbExportFields!!.isChecked) selectedFields.toSet() else null
+        val threadCount = etThreadCount!!.text.toString().toIntOrNull() ?: 1
+        val safeThreadCount = threadCount.coerceIn(1, 8)
+
         val config = ChatExportConfig(
             conversations = selectedConversations.toList(),
             timeRangePreset = preset,
             customStartTime = customStartTime,
             customEndTime = customEndTime,
-            includeBinaryFilePath = cbBinary!!.isChecked
+            includeBinaryFilePath = cbBinary!!.isChecked,
+            outputFormat = outputFormat,
+            exportFields = exportFields,
+            threadCount = safeThreadCount
         )
 
         val sdf = SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.ROOT)
-        val fileName = "qauxv_chat_export_${sdf.format(Date())}.json"
+        val fileName = "qauxv_chat_export_${sdf.format(Date())}.${outputFormat.fileExtension}"
         SafUtils.requestSaveFile(ctx)
             .setDefaultFileName(fileName)
-            .setMimeType("application/json")
+            .setMimeType("application/${outputFormat.fileExtension}")
             .onResult { uri ->
                 exportSession = ChatExportSession(ctx)
                 exportSession!!.startExport(config, uri)
